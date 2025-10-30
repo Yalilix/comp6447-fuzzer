@@ -39,7 +39,6 @@ def fuzz_binary(progname):
     try:
         with open(example_input_path, "rb") as input_file:
             example_input = input_file.read()
-            print(CsvFuzzer.is_csv(example_input))
 
             exit_code = try_send(binary_path, example_input)
 
@@ -54,9 +53,10 @@ def fuzz_binary(progname):
         sys.exit(1)
 
     # Fuzz
-    csv_fuzzer = CsvFuzzer()
+    csv_fuzzer = CsvFuzzer(example_input)
     for input_data in csv_fuzzer.generate():
         input_data = input_data.encode()
+        # print(f"Testing {input_data} for {progname}")
 
         exit_code = try_send(binary_path, input_data)
 
