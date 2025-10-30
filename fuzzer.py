@@ -9,48 +9,70 @@ OUTPUT_DIR = "/fuzzer_output"
 
 context.log_level = 'error'
 
-def main():
-    print("My python Fuzzer")
+def fuzz_binary(progname):
+    print(f"Trying to fuzz {progname}")
 
-    binaries = [f for f in os.listdir(BINARIES_DIR) if os.path.isfile(os.path.join(BINARIES_DIR, f))]
-    for binary in binaries:
-        binary_path = os.path.join(BINARIES_DIR, binary)
-        example_input_path = os.path.join(EXAMPLE_INPUT_DIR, f"{binary}.txt")
-        bad_output_path = os.path.join(OUTPUT_DIR, f"bad_{binary}.txt")
+    binary_path = os.path.join(BINARIES_DIR, progname)
+    example_input_path = os.path.join(EXAMPLE_INPUT_DIR, f"{progname}.txt")
 
-        try:
-            with open(example_input_path, "rb") as input_file:
-                example_input = input_file.read()
-                p = process(binary_path)
-                p.sendline(example_input)
+    # Try with sample input
+    try:
+        with open(example_input_path, "rb") as input_file:
+            example_input = input_file.read()
+            p = process(binary_path)
+            p.send(example_input)
 
-                exit_code = p.poll(block=True)
-                if exit_code < 0:  # Negative return = signal/crash
-                    print("Error: Example input crashed binary??")
-                    sys.exit(1)
-                p.close()
+            p.shutdown('send')
+            try:
+                p.wait_for_close(timeout=5)
+                exit_code = p.poll(block=False)
+            except Timeout:
+                print(f"Binary hung, killing it")
+                p.kill()
+                return
 
-        except FileNotFoundError:
-            print("Error: Example input file not found")
-            sys.exit(1)
-        except Exception as e:
-            print(f"Error reading example input: {e}")
-            sys.exit(1)
+            if exit_code != 0:
+                print(f"Error: Example input crashed binary {progname}??")
+                sys.exit(1)
+            p.close()
+    except FileNotFoundError:
+        print(f"Error: Example input file for {progname} not found")
+        sys.exit(1)
+    except Exception as e:
+        print(f"Error reading example input: {e}")
+        sys.exit(1)
 
-        p = process(binary_path)
-        input = b"AAAAAAAAAAAAAAAAAAAAA"
-        p.sendline(input)
+    # Fuzz
+    p = process(binary_path)
+    input = b"AAAAAAAAAAAAAAAAAAAAA"
+    p.send(input)
 
-        exit_code = p.poll(block=True)
-        if exit_code == 0:
-            print("Error: Couldn't crash binary??")
-            sys.exit(1)
+    p.shutdown('send')
+    # Wait for process to finish with timeout
+    try:
+        p.wait_for_close(timeout=5)
+        exit_code = p.poll(block=False)
+    except Timeout:
+        # Process hung/timed out
+        print(f"Binary hung, killing it")
+        p.kill()
+        return  # Indicates hang
 
-        p.close()
-
+    if exit_code != 0:
+        bad_output_path = os.path.join(OUTPUT_DIR, f"bad_{progname}.txt")
         print(f"I found a hack!. Writing to {bad_output_path}")
         with open(bad_output_path, "wb") as output_file:
             output_file.write(input)
+    else:
+        print(f"No crash found for {progname}")
+    p.close()
+
+
+def main():
+    binaries = [f for f in os.listdir(BINARIES_DIR) if os.path.isfile(os.path.join(BINARIES_DIR, f))]
+    print(binaries)
+    for binary in binaries:
+        fuzz_binary(binary)
 
 
 if __name__ == "__main__":
