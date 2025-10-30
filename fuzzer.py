@@ -1,37 +1,57 @@
-from pwn import process
+#!/usr/bin/env python3
+import os
 import sys
+from pwn import *
 
-binary = sys.argv[1]
-example_file = sys.argv[2]
+BINARIES_DIR = "/binaries"
+EXAMPLE_INPUT_DIR = "/example_inputs"
+OUTPUT_DIR = "/fuzzer_output"
 
-try:
-    with open(example_file, "r") as f:
-        example_input = f.read()
-except FileNotFoundError:
-    print("Error: Example input file not found")
-    sys.exit(1)
+context.log_level = 'error'
 
-p = process(binary)
-p.sendline(example_input)
-if p.poll(block=True) != 0:
-    print("Error: Example input crashed binary")
-    sys.exit(1)
+def main():
+    print("My python Fuzzer")
 
-input = example_input
-for i in range(1000):
-    input += 'A'
+    binaries = [f for f in os.listdir(BINARIES_DIR) if os.path.isfile(os.path.join(BINARIES_DIR, f))]
+    for binary in binaries:
+        binary_path = os.path.join(BINARIES_DIR, binary)
+        example_input_path = os.path.join(EXAMPLE_INPUT_DIR, f"{binary}.txt")
+        bad_output_path = os.path.join(OUTPUT_DIR, f"bad_{binary}.txt")
 
-    p = process(binary)
-    p.sendline(input)
-    if p.poll(block=True) < 0:
-        print("Error: Example input crashed binary")
-        sys.exit(1)
+        try:
+            with open(example_input_path, "rb") as input_file:
+                example_input = input_file.read()
+                p = process(binary_path)
+                p.sendline(example_input)
 
-    if p.poll(block=True) < 0:
-        print("Found vulnerability in program, saving to file bad.txt")
-        with open(f"fuzzer_output/bad_{binary}.txt", "w") as output:
-            output.writelines([input])
-        exit()
+                exit_code = p.poll(block=True)
+                if exit_code < 0:  # Negative return = signal/crash
+                    print("Error: Example input crashed binary??")
+                    sys.exit(1)
+                p.close()
 
-    p.close()
+        except FileNotFoundError:
+            print("Error: Example input file not found")
+            sys.exit(1)
+        except Exception as e:
+            print(f"Error reading example input: {e}")
+            sys.exit(1)
 
+        p = process(binary_path)
+        input = b"AAAAAAAAAAAAAAAAAAAAA"
+        p.sendline(input)
+
+        exit_code = p.poll(block=True)
+        if exit_code == 0:
+            print("Error: Couldn't crash binary??")
+            sys.exit(1)
+
+        p.close()
+
+        print(f"I found a hack!. Writing to {bad_output_path}")
+        with open(bad_output_path, "wb") as output_file:
+            output_file.write(input)
+
+
+if __name__ == "__main__":
+    main()
