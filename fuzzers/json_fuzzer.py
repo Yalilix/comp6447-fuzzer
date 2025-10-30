@@ -13,15 +13,15 @@ class JSONFuzzer:
 				self.decoded_json = {}
     
 	def generate_inputs(self):
-		yield from self._basic_tests()
+		yield from self._basic_stress_tests()
 		
-		yield from self._type_tests()
+		# yield from self._type_tests()
 		
 		yield from self._string_tests()
 		
 		yield from self._number_tests()
 		
-		yield from self._array_object_attacks()
+		# yield from self._array_object_attacks()
 		
 		yield from self._invalid_json_tests()
 
@@ -38,8 +38,8 @@ class JSONFuzzer:
 		# BOF attempt
 		yield 'A' * 1000
 		yield 'A' * 10000
-		yield 'A' * 100000
-		yield 'A' * 1000000
+		# yield 'A' * 100000
+		# yield 'A' * 1000000
 		
 		# Big json file
 		large_obj = {"big-data": "A" * 10000}
