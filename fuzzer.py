@@ -3,6 +3,8 @@ import os
 import sys
 from pwn import *
 
+from csv_fuzzer import CsvFuzzer
+
 BINARIES_DIR = "/binaries"
 EXAMPLE_INPUT_DIR = "/example_inputs"
 OUTPUT_DIR = "/fuzzer_output"
@@ -12,7 +14,7 @@ context.log_level = 'error'
 def try_send(binary_path, input_data):
     p = process(binary_path)
     p.send(input_data)
-    p.shutdown('send')
+    p.proc.stdin.close()
     # Wait for process to finish with timeout
     try:
         p.wait_for_close(timeout=5)
@@ -27,7 +29,8 @@ def try_send(binary_path, input_data):
     return exit_code
 
 def fuzz_binary(progname):
-    print(f"Trying to fuzz {progname}")
+    print("###############################################################")
+    print(f"Fuzzing {progname}")
 
     binary_path = os.path.join(BINARIES_DIR, progname)
     example_input_path = os.path.join(EXAMPLE_INPUT_DIR, f"{progname}.txt")
@@ -36,13 +39,13 @@ def fuzz_binary(progname):
     try:
         with open(example_input_path, "rb") as input_file:
             example_input = input_file.read()
+            print(CsvFuzzer.is_csv(example_input))
 
             exit_code = try_send(binary_path, example_input)
 
             if exit_code == None or exit_code != 0:
                 print(f"Error: Example input crashed binary {progname}??")
                 sys.exit(1)
-
     except FileNotFoundError:
         print(f"Error: Example input file for {progname} not found")
         sys.exit(1)
@@ -51,16 +54,39 @@ def fuzz_binary(progname):
         sys.exit(1)
 
     # Fuzz
-    input_data = b"AAAAAAAAAAAAAAAAAAAAA"
-    exit_code = try_send(binary_path, input_data)
+    csv_fuzzer = CsvFuzzer()
+    for input_data in csv_fuzzer.generate():
+        input_data = input_data.encode()
 
-    if exit_code == None or exit_code != 0:
+        exit_code = try_send(binary_path, input_data)
+
         bad_output_path = os.path.join(OUTPUT_DIR, f"bad_{progname}.txt")
-        print(f"I found a hack!. Writing to {bad_output_path}")
-        with open(bad_output_path, "wb") as output_file:
-            output_file.write(input_data)
-    else:
-        print(f"No crash found for {progname}")
+        if exit_code == None:
+            print(f"{progname} is hanging")
+            with open(bad_output_path, "wb") as output_file:
+                output_file.write(input_data)
+            return
+        elif exit_code < 0:
+            print(f"{progname} returned {exit_code}. Writing to {bad_output_path}")
+            with open(bad_output_path, "wb") as output_file:
+                output_file.write(input_data)
+            return
+    print(f"No crash found for {progname}")
+
+    # input_data = b"AAAAAAAAAAAAAAAAAAAAA"
+    # exit_code = try_send(binary_path, input_data)
+
+    # bad_output_path = os.path.join(OUTPUT_DIR, f"bad_{progname}.txt")
+    # if exit_code == None:
+    #     print(f"{progname} is hanging")
+    #     with open(bad_output_path, "wb") as output_file:
+    #         output_file.write(input_data)
+    # elif exit_code != 0:
+    #     print(f"{progname} returned {exit_code}. Writing to {bad_output_path}")
+    #     with open(bad_output_path, "wb") as output_file:
+    #         output_file.write(input_data)
+    # else:
+    #     print(f"No crash found for {progname}")
 
 
 def main():
