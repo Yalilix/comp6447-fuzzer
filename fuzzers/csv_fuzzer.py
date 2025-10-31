@@ -72,6 +72,9 @@ class CSVFuzzer:
 
 		yield from self._field_tests()
 
+		yield from self._sample_mutation_tests()
+
+		yield from self._column_mutation_tests()
     
 	def _basic_stress_tests(self):
 		# Empty input
@@ -142,3 +145,68 @@ class CSVFuzzer:
 		yield '1e308,1e309'
 		yield '-0,+0'
 		yield 'NaN,Infinity,-Infinity'
+
+	def _sample_mutation_tests(self):
+		if not self.csv_data:
+			return
+
+		# Remove header
+		if self.csv_header:
+			yield '\n'.join([','.join(row) for row in self.csv_data])
+
+		# Duplicate header
+		if self.csv_header:
+			duplicated = [self.csv_header, self.csv_header] + self.csv_data
+			yield '\n'.join([','.join(row) for row in duplicated])
+
+		# Header with different column count
+		if self.csv_header:
+			modified_header = self.csv_header + self.csv_header
+			duplicated = [modified_header] + self.csv_data
+			yield '\n'.join([','.join(row) for row in duplicated])
+
+		# Different delimiter
+		duplicated = [self.csv_header] + self.csv_data
+		yield '\n'.join(['|'.join(row) for row in self.csv_data])
+
+	def _column_mutation_tests(self):
+		if not self.csv_data:
+			return
+		
+		# Add extra column to random rows
+		for i in range(min(5, len(self.csv_data))):
+			mutated = copy.deepcopy(self.csv_data)
+			mutated[i] = mutated[i] + ['EXTRA']
+			rows = [self.csv_header] + mutated if self.csv_header else mutated
+			yield '\n'.join([','.join(row) for row in rows])
+		
+		# Remove column from random rows
+		for i in range(min(5, len(self.csv_data))):
+			mutated = copy.deepcopy(self.csv_data)
+			if len(mutated[i]) > 0:
+				mutated[i] = mutated[i][:-1]
+			rows = [self.csv_header] + mutated if self.csv_header else mutated
+			yield '\n'.join([','.join(row) for row in rows])
+		
+		# Add column to all rows
+		mutated = [row + ['EXTRA'] for row in self.csv_data]
+		if self.csv_header:
+			header_with_extra = self.csv_header + ['new_col']
+			yield '\n'.join([','.join(header_with_extra)] + [','.join(row) for row in mutated])
+		else:
+			yield '\n'.join([','.join(row) for row in mutated])
+		
+		# Remove column from all rows
+		mutated = [row[:-1] if len(row) > 0 else row for row in self.csv_data]
+		if self.csv_header:
+			header_removed = self.csv_header[:-1] if len(self.csv_header) > 0 else self.csv_header
+			yield '\n'.join([','.join(header_removed)] + [','.join(row) for row in mutated])
+		else:
+			yield '\n'.join([','.join(row) for row in mutated])
+		
+		# Add multiple columns to random row
+		if self.csv_data:
+			mutated = copy.deepcopy(self.csv_data)
+			mutated[0] = mutated[0] + ['A', 'B', 'C', 'D', 'E']
+			rows = [self.csv_header] + mutated if self.csv_header else mutated
+			yield '\n'.join([','.join(row) for row in rows])
