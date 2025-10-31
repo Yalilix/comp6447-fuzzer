@@ -11,17 +11,20 @@ class JSONFuzzer:
 		except json.JSONDecodeError as e:
 				print(f"Error: JSon not parseable: {e}")
 				self.decoded_json = {}
+
+	def _is_json(data):
+		try:
+			json.loads(data.strip())
+			return True
+		except (json.JSONDecodeError, ValueError):
+			return False
     
 	def generate_inputs(self):
 		yield from self._basic_stress_tests()
 		
-		# yield from self._type_tests()
-		
 		yield from self._string_tests()
 		
 		yield from self._number_tests()
-		
-		# yield from self._array_object_attacks()
 		
 		yield from self._invalid_json_tests()
 
