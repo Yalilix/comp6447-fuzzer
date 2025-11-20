@@ -7,6 +7,7 @@ import json
 from fuzzers.json_fuzzer import JSONFuzzer
 from fuzzers.csv_fuzzer import CSVFuzzer
 from fuzzers.plaintext_fuzzer import PlaintextFuzzer
+from fuzzers.xml_fuzzer import XMLFuzzer
 
 BINARIES_DIR = "/binaries"
 EXAMPLE_INPUT_DIR = "/example_inputs"
@@ -78,6 +79,9 @@ def get_fuzzer(example_input):
 		
 		if CSVFuzzer._is_csv(example_input_str):
 			return CSVFuzzer(example_input_str)
+
+		if XMLFuzzer._is_xml(example_input_str):
+			return XMLFuzzer(example_input_str)
 
 		if PlaintextFuzzer._is_plaintext(example_input_str):
 			return PlaintextFuzzer(example_input_str)

@@ -99,7 +99,7 @@ class CSVFuzzer:
 		yield from self._field_tests()
 		yield from self._header_mutation_tests()
 		yield from self._column_mutation_tests()
-		yield from self._header_and_fix_data_preserving_overflow_tests()
+		yield from self._header_and_fixed_data_preserving_overflow_tests()
     
 	def _basic_stress_tests(self):
 		yield ''
@@ -191,7 +191,7 @@ class CSVFuzzer:
 			rows = [self.csv_header] + mutated if self.csv_header else mutated
 			yield '\n'.join([','.join(row) for row in rows])
 
-	def _header_and_fix_data_preserving_overflow_tests(self):
+	def _header_and_fixed_data_preserving_overflow_tests(self):
 		if not self.csv_list:
 			return
 
