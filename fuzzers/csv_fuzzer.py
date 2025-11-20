@@ -3,6 +3,13 @@ import copy
 import itertools
 import csv
 
+from fuzzers.fuzzer_utils import (
+	ensure_text,
+	has_binary_bytes,
+	looks_like_markup,
+	token_count_consistent,
+)
+
 def detect_header(rows):
     if len(rows) < 2:
         return False
@@ -46,107 +53,84 @@ class CSVFuzzer:
 			self.csv_data = self.csv_list
 
 	def _is_csv(data):
+		text = ensure_text(data)
+		if not text:
+			return False
+
+		if has_binary_bytes(text):
+			return False
+
+		stripped = text.strip()
+		if not stripped:
+			return False
+
+		if looks_like_markup(stripped):
+			return False
+
+		has_delimiter = any(delim in stripped for delim in [',', ';', '\t'])
+		if not has_delimiter:
+			return False
+
 		try:
-			stripped = data.strip()
-			if not stripped:
-					return False
-			
-			if ',' not in stripped and '\n' not in stripped:
-					return False
-			
-			csv_lines = stripped.split('\n')
-			csv_reader = csv.reader(csv_lines)
-			rows = list(csv_reader)
-			
-			return len(rows) > 0
-			
-		except (csv.Error, Exception):
-				return False
+			rows = []
+			for idx, row in enumerate(csv.reader(stripped.splitlines())):
+				if not row:
+					continue
+				rows.append(row)
+				if idx >= 67: 
+					break
+		except csv.Error:
+			return False
+
+		if not token_count_consistent(rows):
+			return False
+
+		column_count = len(rows[0])
+		has_multiple_columns = column_count > 1
+		has_multiple_rows = len(rows) > 1
+
+		# Accept only if we actually observed more than one column, or delimiter-driven rows
+		return has_multiple_columns or (has_multiple_rows and has_delimiter)
 
 	def generate_inputs(self):
 		yield from self._basic_stress_tests()
-
 		yield from self._delimiter_tests()
-
 		yield from self._quote_tests()
-
 		yield from self._field_tests()
-
-		yield from self._sample_mutation_tests()
-
+		yield from self._header_mutation_tests()
 		yield from self._column_mutation_tests()
+		yield from self._header_and_fix_data_preserving_overflow_tests()
     
 	def _basic_stress_tests(self):
-		# Empty input
 		yield ''
-		
-		# Just whitespace
-		yield '   '
-		yield '\n\n\n'
-		yield '\t\t\t'
-		
-		# BOF attempt
-		yield 'A' * 1000
-		yield 'A' * 10000
-		
-		# Many columns 
-		yield ','.join(['col'] * 1000)
-		yield ','.join(['A'] * 10000)
-
-		# Many rows
-		yield '\n'.join(['a,b,c'] * 1000)
-		
-		# Big single field
-		yield f'"{("A" * 10000)}"'
-
-		# Many rows and columns
-		yield ','.join([f'"{("X" * 1000)}"' for _ in range(100)])
+		yield '\n'
+		yield ' ' * 4096
+		yield '67' * 8192
+		yield ','.join(['A' * 512] * 256) + '\n'
+		yield ('A' * 1024 + '\n') * 256
 
 	def _delimiter_tests(self):
-		yield 'abc'
-		yield 'a b c'
-		
-		yield ',,,,'
-		yield 'a,,,,,b'
-		
-		yield 'a,b,c\nd;e;f'
-		yield 'a\tb\tc'
-		
-		yield 'a,b,c,'
-		yield 'a,b,c,\nd,e,f,'
+		yield (','.join(['A' * 128] * 64) + '\n') * 10
+		yield (';' * 2048) + '\n'
+		yield ('67,' * 1024) + '\n'
+		yield '\t'.join(['A' * 256] * 32) + '\n'
 	
-
 	def _quote_tests(self):
-		yield '"incomplete'
-		yield 'a,"b,c'
-		yield '"a"b"'
-		
-		yield '"a""b"'
-		yield '"""'
-		yield '"""""'
-		
-		yield 'a"b"c'
-		yield 'a,"b"c"'
-		
-		yield '"""nested"""'
-		
-		yield '"line1\nline2"'
-		yield '"a,b\nc,d"'
+		yield '"' + ('A' * 4000) + '"\n'
+		yield '"A' * 1024
+		yield ('"A"*' * 256) + '\n'
+		yield '"A' + ('\x00' * 64) + 'A"\n'
+		yield '"A' + ('"A' * 512)
 
 	def _field_tests(self):
-		yield 'a,b,c\nd,e'  
-		yield 'a,b\nc,d,e'
-		yield 'a,b,c\n\nd,e,f'
+		yield ','.join(['0', '1', str(2**63 - 1), str(2**63 - 1)]) + '\n'
+		yield ','.join(['-1', '-2147483649', '9999999999', '1e308']) + '\n'
+		yield ('L,\x00') * 1024 + '\n'
+		yield ('A' * 1024) + ',' + ('A' * 1024) + '\n'
+		long_field = '"' + ('A' * 2048) + '"'
+		yield ','.join([long_field] * 8) + '\n'
 		
-		yield 'a,\x00,c'  
-		yield 'a,\r\n,c'
-		yield 'a,b\rc\nd,e,f'
-		
-		yield '1e308,1e309'
-		yield '-0,+0'
-		yield 'NaN,Infinity,-Infinity'
-
-	def _sample_mutation_tests(self):
+	def _header_mutation_tests(self):
 		if not self.csv_data:
 			return
 
@@ -164,10 +148,6 @@ class CSVFuzzer:
 			modified_header = self.csv_header + self.csv_header
 			duplicated = [modified_header] + self.csv_data
 			yield '\n'.join([','.join(row) for row in duplicated])
-
-		# Different delimiter
-		duplicated = [self.csv_header] + self.csv_data
-		yield '\n'.join(['|'.join(row) for row in self.csv_data])
 
 	def _column_mutation_tests(self):
 		if not self.csv_data:
@@ -210,3 +190,47 @@ class CSVFuzzer:
 			mutated[0] = mutated[0] + ['A', 'B', 'C', 'D', 'E']
 			rows = [self.csv_header] + mutated if self.csv_header else mutated
 			yield '\n'.join([','.join(row) for row in rows])
+
+	def _header_and_fix_data_preserving_overflow_tests(self):
+		if not self.csv_list:
+			return
+
+		first_row = self.csv_list[0]
+		max_fields = max(len(row) for row in self.csv_list)
+		if len(first_row) < max_fields:
+			return
+
+		# Keep the original header and the first few rows intact so parsers that
+		# validate an expected layout of the data
+		header_line = ','.join(first_row)
+		data_rows = self.csv_list[1:] if len(self.csv_list) > 1 else []
+		template_row = list(data_rows[0]) if data_rows else list(first_row)
+
+		# We want to explode the target column, so make sure the row
+		# has enough cells even if the input/template row was short.
+		if len(template_row) < max_fields:
+			template_row += ['A'] * (max_fields - len(template_row))
+
+		target_column = min(max_fields - 1, len(template_row) - 1)
+		base_rows = [','.join(row) for row in self.csv_list[1:max_fields]]
+
+		lengths = [64, 128, 256, 512, 1028, 2048, 4096]
+		payloads = []
+		for length in lengths:
+			payload = 'A' * length
+			payloads.append(payload)
+			payloads.append('"' + ('A' * (length - 2)) + '"')
+			payloads.append('A' * (length // 2) + ',,A' * (length // 4))
+
+		for payload in payloads:
+			mutated = list(template_row)
+			mutated[target_column] = payload
+			row = ','.join(mutated)
+			rows = [header_line]
+			rows.extend(base_rows or ['6,7,6,9'])
+			rows.append(row)
+
+			# Repeat the overflowing row to push well past fixed-size buffers.
+			for repeat in [1, 10, 100, 1000, 10000, 100000]:
+				body = rows + [row] * repeat
+				yield '\n'.join(body[:1000])
