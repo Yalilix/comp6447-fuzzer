@@ -3,6 +3,7 @@ import string
 
 from fuzzers.fuzzer_utils import (
     COMMON_STRESS_STRINGS,
+    EXTREME_NUMERIC_VALUES,
     FORMAT_ATTACKS,
     ensure_text,
     looks_like_markup,
@@ -99,19 +100,13 @@ class PlaintextFuzzer:
     def _numeric_line_tests(self):
         if not self.lines:
             return
-        boundaries = [
-            '0', '1', '-1',
-            '2147483647', '2147483648', '-2147483648', '-2147483649',
-            '4294967295', '4294967296',
-            '999999999', '99999999999',
-        ]
         for idx, line in enumerate(self.lines):
-            strip_line = line.strip()
-            if not strip_line or not strip_line.lstrip('-').isdigit():
+            stripped = line.strip()
+            if not stripped or not stripped.lstrip('-').isdigit():
                 continue
-            for value in boundaries:
+            for value in EXTREME_NUMERIC_VALUES:
                 mutated = list(self.lines)
-                mutated[idx] = value
+                mutated[idx] = str(value)
                 yield '\n'.join(mutated)
 
     def _magic_number_tests(self):

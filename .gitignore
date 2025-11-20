@@ -1,3 +1,5 @@
 .DS_Store
 .env
 fuzzer_output/
+__pycache__/
+__init__.py
