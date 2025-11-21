@@ -16,6 +16,40 @@ OUTPUT_DIR = "/fuzzer_output"
 
 context.log_level = 'error'
 
+TIMEOUT_SECONDS = int(os.environ.get("FUZZ_TIMEOUT_SECONDS", "5"))
+crashed_entry_map = {}
+timeout_map = {}
+
+def check_crash_exist_already(progname, crash_type, signal_num):
+    signature = (progname, crash_type, signal_num)
+    if signature in crashed_entry_map:
+        return False
+    crashed_entry_map[signature] = True
+    return True
+
+def _is_likely_infinite_loop(progname, input_bytes):
+    """Simple heuristic: repeated hangs on similar inputs indicate infinite loops."""
+    head = input_bytes[:128]
+    signature = (progname, hash(head))
+    timeout_map[signature] = timeout_map.get(signature, 0) + 1
+    return timeout_map[signature] > 2
+
+def find_type_of_crash(exit_code):
+    if exit_code is None:
+        return ("Hang", None, None)
+    if exit_code < 0:
+        signal = -exit_code
+        signal_names = {
+            11: "Segmentation Fault",
+            6: "Abort",
+            8: "Floating Point Exception",
+            4: "Illegal Instruction",
+            7: "Bus Error",
+        }
+        crash_type = signal_names.get(signal, f"Signal {signal}")
+        return (crash_type, signal, exit_code)
+    return ("Normal Exit", None, exit_code)
+
 def try_send(binary_path, input_data):
     try:
             p = process(binary_path)
@@ -37,7 +71,7 @@ def try_send(binary_path, input_data):
                     if exit_code is None:
                             # Still running somehow, wait for it
                             try:
-                                    p.wait_for_close(timeout=5)
+                                    p.wait_for_close(timeout=TIMEOUT_SECONDS)
                                     exit_code = p.poll(block=False)
                             except Timeout:
                                     p.kill()
@@ -47,7 +81,7 @@ def try_send(binary_path, input_data):
             
             # Wait for process to finish with timeout
             try:
-                    p.wait_for_close(timeout=5)
+                    p.wait_for_close(timeout=TIMEOUT_SECONDS)
                     exit_code = p.poll(block=False)
             except Timeout:
                     # Process hung/timed out
@@ -70,6 +104,9 @@ def try_send(binary_path, input_data):
             
 def get_fuzzer(example_input):
     try:
+        if example_input is None or len(example_input) == 0:
+            return None
+            
         if isinstance(example_input, bytes):
             sample_bytes = example_input
             sample_text = example_input.decode('utf-8', errors='ignore')
@@ -94,7 +131,8 @@ def get_fuzzer(example_input):
 
         return None
         
-    except Exception:
+    except Exception as e:
+        # Silently return None if detection fails
         return None
 
 def fuzz_binary(progname):
@@ -141,15 +179,25 @@ def fuzz_binary(progname):
                         input_bytes = input_data.encode()
                     # print(f"Testing {input_bytes} for {progname}")
                     exit_code = try_send(binary_path, input_bytes)
+                    crash_type, signal_num, _ = find_type_of_crash(exit_code)
 
                     bad_output_path = os.path.join(OUTPUT_DIR, f"bad_{progname}.txt")
                     if exit_code == None:
-                            print(f"{progname} is hanging")
+                            if not check_crash_exist_already(progname, crash_type, signal_num):
+                                    continue
+                            infinite_loop = _is_likely_infinite_loop(progname, input_bytes)
+                            loop_msg = "possible infinite loop" if infinite_loop else crash_type
+                            print(f"{progname} is hanging (detected as: {loop_msg})")
                             with open(bad_output_path, "wb") as output_file:
                                     output_file.write(input_bytes)
                             return
                     elif exit_code < 0:
-                            print(f"{progname} returned {exit_code}. Writing to {bad_output_path}")
+                            if crash_type == "Abort":
+                                    continue
+                            if not check_crash_exist_already(progname, crash_type, signal_num):
+                                    continue
+                            signal_info = f" (signal {signal_num})" if signal_num else ""
+                            print(f"{progname} crashed with {crash_type}{signal_info}. Writing to {bad_output_path}")
                             with open(bad_output_path, "wb") as output_file:
                                     output_file.write(input_bytes)
                             return
