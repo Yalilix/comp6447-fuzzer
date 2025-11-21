@@ -27,8 +27,7 @@ def check_crash_exist_already(progname, crash_type, signal_num):
     crashed_entry_map[signature] = True
     return True
 
-def _is_likely_infinite_loop(progname, input_bytes):
-    """Simple heuristic: repeated hangs on similar inputs indicate infinite loops."""
+def check_if_is_infinite_loop(progname, input_bytes):
     head = input_bytes[:128]
     signature = (progname, hash(head))
     timeout_map[signature] = timeout_map.get(signature, 0) + 1
@@ -185,19 +184,24 @@ def fuzz_binary(progname):
                     if exit_code == None:
                             if not check_crash_exist_already(progname, crash_type, signal_num):
                                     continue
-                            infinite_loop = _is_likely_infinite_loop(progname, input_bytes)
-                            loop_msg = "possible infinite loop" if infinite_loop else crash_type
+
+                            infinite_loop = check_if_is_infinite_loop(progname, input_bytes)
+                            loop_msg = "infinite loop detected" if infinite_loop else crash_type
                             print(f"{progname} is hanging (detected as: {loop_msg})")
+
                             with open(bad_output_path, "wb") as output_file:
                                     output_file.write(input_bytes)
                             return
                     elif exit_code < 0:
                             if crash_type == "Abort":
                                     continue
+
                             if not check_crash_exist_already(progname, crash_type, signal_num):
                                     continue
+
                             signal_info = f" (signal {signal_num})" if signal_num else ""
                             print(f"{progname} crashed with {crash_type}{signal_info}. Writing to {bad_output_path}")
+                            
                             with open(bad_output_path, "wb") as output_file:
                                     output_file.write(input_bytes)
                             return
