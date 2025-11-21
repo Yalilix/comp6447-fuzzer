@@ -27,6 +27,7 @@ class PlaintextFuzzer:
         meaningful_parts = self.data.replace('\n', ' ').split(' ')
         self.meaning_data = [data for data in meaningful_parts if len(data) > 2]
 
+    @staticmethod
     def _is_plaintext(data):
         text = ensure_text(data)
         if not text:

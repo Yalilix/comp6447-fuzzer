@@ -52,6 +52,7 @@ class CSVFuzzer:
 			self.csv_header = None
 			self.csv_data = self.csv_list
 
+	@staticmethod
 	def _is_csv(data):
 		text = ensure_text(data)
 		if not text:

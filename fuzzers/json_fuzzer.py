@@ -20,6 +20,7 @@ class JSONFuzzer:
                 print(f"Error: JSon not parseable: {e}")
                 self.decoded_json = {}
 
+    @staticmethod
     def _is_json(data):
         text = ensure_text(data)
         if not text:

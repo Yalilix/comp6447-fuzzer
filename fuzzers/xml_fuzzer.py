@@ -33,6 +33,7 @@ class XMLFuzzer:
         if not self.known_tags:
             self.known_tags = {"root"}
 
+    @staticmethod
     def _is_xml(data):
         text = ensure_text(data)
         if not text:
