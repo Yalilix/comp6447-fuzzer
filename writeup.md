@@ -55,3 +55,23 @@ What it catches - format string exploits, integer overflows in calculations, buf
 # ELF fuzzer
 
 - if the sample starts with `\x7FELF`, I mutate/corrupt header fields like `e_phoff`, `e_shoff`, entry sizes and counts, and make huge payloads to stress loaders that assume small section tables
+
+# Coverage and Executed binary information
+
+The fuzzer (fuzzer.py) uses a binary for instrumentation of each binary executed during fuzzing. 
+This binary uses the linux library ptrace in order to perform singlestep and syscall execution on the binaries.
+A multitude of #defines are used to set the maximum number of RIP addresses recorded, syscall count, instruction count, and input size from the fuzzer. A syscall and instruction count is established to ensure the binary is not trapped within an infinite loop.
+Only one additional function is present within the C file, along with the main function. This function is used to append RIP addresses into the recorded blocks of RIP addresses. Each time a new RIP address is found (or an existing one with a different syscall), the RIP address is appended. A count is also used to determine the number of unique (RIP) addresses spotted by the program.
+
+The main function takes in the fuzz input through fgets. Arguments were considered (argv), however this method was more compatible with the pre-existing methods of calling the fuzzers (p = process... p.send(data)). The syscall and instruction count are also recorded, along with the stop status and unique address count. These values are parsed to the python program through stdout (printf). This method avoids the creation of new files.
+The unistd library is then utilised to construct a parent and child - used for recording the execution of instructions. In this instance, the parent process is used to examine the child process (the binary to fuzz), and allows for the fuzzer to begin tracing and observing the binaries to be fuzzed. 
+The instrumentation consists of a while loop that captures the current registers and program status. Depending on the program status, the loop will exit, providing a status code relating to the programs status. The program does not execute if the status is determined to be equal to 5 (Status 5, or SIGTRAP is a breakpoint signal part of ptrace. This is automatically pushed in, and needs to be ignored to continue stepping through the entire program). The syscall values are grabbed, and the program will either trace a SINGLESTEP or a SYSCALL, depending on if the syscall was a SYS_write. The current RIP and rax are captured within the RIP blocks. 
+If the instruction count or syscall count exceed their specified maximum, the program will kill itself, indicating an infinite loop, and providing an appropriate status. This loop continues until program finishes execution.
+Once the program has finished execution, all of the useful information compiled by the C program is exported through stdout.
+All of this information is captured by the python fuzzer by using p.recvuntil and p.recvline.
+
+In terms of design decisions, due to a lack of understanding regarding the display of statistics and data collection, all of the data is available and stored within the python file and easily accessible, however is not displayed due to speed purposes. Additionally, the RIP addresses recorded and their associated syscalls can also be obtained within the python file.
+
+Mutation is dependant on the returned status code obtained. Previously, without instrumentation, the exit code of the program could be obtained through pwntools and tracking the programs exit status. With the instrumenter, however, tracking of the exit code is much more finicky and annoying.
+
+The data is collected in the python file and placed into a list. Inputs are fuzzed again if they are determined to have reached new coverage (more syscalls, different status or exit code or more instructions executed). These inputs ignore the usual setup for fuzzing and instead are automatically considered valid inputs and ran within their respective fuzzer files (b"A" * 1000 caused new instructions to execute, it is then considered our "existing input" and run within plaintext fuzzer file)

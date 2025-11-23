@@ -9,16 +9,24 @@ from fuzzers.csv_fuzzer import CSVFuzzer
 from fuzzers.plaintext_fuzzer import PlaintextFuzzer
 from fuzzers.xml_fuzzer import XMLFuzzer
 from fuzzers.elf_fuzzer import ELFFuzzer
+from fuzzers.jpeg_fuzzer import JPEGFuzzer
 
-BINARIES_DIR = "/binaries"
-EXAMPLE_INPUT_DIR = "/example_inputs"
-OUTPUT_DIR = "/fuzzer_output"
+BINARIES_DIR = "./binaries"
+EXAMPLE_INPUT_DIR = "./example_inputs"
+OUTPUT_DIR = "./fuzzer_output"
+
+BINARY_INSTRUMENTATION = "./binary_instrumentation"
+
+NEW_COVERAGE = 1
+NO_NEW_COVERAGE = 0
 
 context.log_level = 'error'
 
 TIMEOUT_SECONDS = int(os.environ.get("FUZZ_TIMEOUT_SECONDS", "5"))
 crashed_entry_map = {}
 timeout_map = {}
+
+binary_dic = {}
 
 def check_crash_exist_already(progname, crash_type, signal_num):
     signature = (progname, crash_type, signal_num)
@@ -44,26 +52,39 @@ def find_type_of_crash(exit_code):
             8: "Floating Point Exception",
             4: "Illegal Instruction",
             7: "Bus Error",
+            -3: "Unhandled Signal",
         }
         crash_type = signal_names.get(signal, f"Signal {signal}")
         return (crash_type, signal, exit_code)
     return ("Normal Exit", None, exit_code)
 
-def try_send(binary_path, input_data):
+def try_send(binary_path, input_data, progname):
     try:
-            p = process(binary_path)
-            
+            p = process([BINARY_INSTRUMENTATION] + [binary_path])
+            coverage_data = []
             # Check if process is still alive before sending
             if p.poll(block=False) is not None:
                     # Process already exited
                     exit_code = p.poll(block=False)
                     p.close()
-                    return exit_code
+                    return exit_code, NO_NEW_COVERAGE
             
             # Try to send data
-            try:
-                    p.send(input_data)
+            try:     
+                    #print(input_data)
+                    #print("sending...")
+                    p.send(input_data + b'\n')
+                    p.recvuntil(b'Process Statistics Start\n')
+                    currline = p.recvline()
+                    while currline != b'RIP addresses and syscalls\n':
+                            decoded_line = currline.decode('utf-8')
+                            captured_val = decoded_line.strip().split(': ')[-1]
+                            coverage_data.append(int(captured_val))
+                            currline = p.recvline()
+                    
+
                     p.proc.stdin.close()
+                    
             except (EOFError, BrokenPipeError):
                     # Process died while we were sending
                     exit_code = p.poll(block=False)
@@ -74,9 +95,9 @@ def try_send(binary_path, input_data):
                                     exit_code = p.poll(block=False)
                             except Timeout:
                                     p.kill()
-                                    return None
+                                    return None, NO_NEW_COVERAGE
                     p.close()
-                    return exit_code
+                    return exit_code, NO_NEW_COVERAGE
             
             # Wait for process to finish with timeout
             try:
@@ -86,10 +107,17 @@ def try_send(binary_path, input_data):
                     # Process hung/timed out
                     print(f"Binary hung, killing it")
                     p.kill()
-                    return None  # Indicates hang
-            
+                    return None, NO_NEW_COVERAGE  # Indicates hang
             p.close()
-            return exit_code
+            exit_code = coverage_data[3]
+            if coverage_data not in binary_dic[progname]:
+                  binary_dic[progname].append(coverage_data)
+                  if binary_dic[progname]:
+                        return exit_code, NEW_COVERAGE  
+                  return exit_code, NO_NEW_COVERAGE              
+            else:
+              return exit_code, NO_NEW_COVERAGE
+
             
     except Exception as e:
             # Catch any other unexpected errors
@@ -116,17 +144,21 @@ def get_fuzzer(example_input):
         if ELFFuzzer._is_elf(sample_bytes):
             return ELFFuzzer(sample_bytes)
 
-        if JSONFuzzer._is_json(sample_text):
+        elif JSONFuzzer._is_json(sample_text):
             return JSONFuzzer(sample_text)
         
-        if CSVFuzzer._is_csv(sample_text):
+        elif CSVFuzzer._is_csv(sample_text):
             return CSVFuzzer(sample_text)
 
-        if XMLFuzzer._is_xml(sample_text):
+        elif XMLFuzzer._is_xml(sample_text):
             return XMLFuzzer(sample_text)
 
-        if PlaintextFuzzer._is_plaintext(sample_text):
+        elif PlaintextFuzzer._is_plaintext(sample_text):
             return PlaintextFuzzer(sample_text)
+    
+        elif JPEGFuzzer._is_jpeg(sample_text):
+                return JPEGFuzzer(sample_text)
+
 
         return None
         
@@ -134,20 +166,67 @@ def get_fuzzer(example_input):
         # Silently return None if detection fails
         return None
 
-def fuzz_binary(progname):
+def fuzz_binary(progname, e_input, fuzzer):
     print("###############################################################")
     print(f"Fuzzing {progname}")
 
     binary_path = os.path.join(BINARIES_DIR, progname)
     example_input_path = os.path.join(EXAMPLE_INPUT_DIR, f"{progname}.txt")
 
+    def begin_fuzzing():
+        inp_list = []
+        fuzzer_inputs = fuzzer.generate_inputs()
+        for input_data in fuzzer_inputs:
+                inp_list.append(input_data)
+        while inp_list != []:                
+                curr_inp = inp_list[0]
+                if isinstance(curr_inp, bytes):
+                        input_bytes = curr_inp
+                else:
+                        input_bytes = curr_inp.encode()
+                # print(f"Testing {input_bytes} for {progname}")
+                
+                exit_code, coverage = try_send(binary_path, input_bytes, progname)
+                if coverage == NEW_COVERAGE:
+                        fuzz_binary(progname, input_bytes, fuzzer)
+                crash_type, signal_num, _ = find_type_of_crash(exit_code)
+
+                bad_output_path = os.path.join(OUTPUT_DIR, f"bad_{progname}.txt")
+                if exit_code == None:
+                        if not check_crash_exist_already(progname, crash_type, signal_num):
+
+                                continue
+
+                        infinite_loop = check_if_is_infinite_loop(progname, input_bytes)
+                        loop_msg = "infinite loop detected" if infinite_loop else crash_type
+                        print(f"{progname} is hanging (detected as: {loop_msg})")
+
+                        with open(bad_output_path, "wb") as output_file:
+                                output_file.write(input_bytes)
+                        return
+                elif exit_code < 0:
+                        if crash_type == "Abort":
+                                continue
+
+                        if not check_crash_exist_already(progname, crash_type, signal_num):
+                                continue
+
+                        signal_info = f" (signal {signal_num})" if signal_num else ""
+                        print(f"{progname} crashed with {crash_type}{signal_info}. Writing to {bad_output_path}")
+                        
+                        with open(bad_output_path, "wb") as output_file:
+                                output_file.write(input_bytes)
+                        return
+                inp_list.remove(curr_inp)
+        print(f"No crash found for {progname}")          
+    if e_input != b'':
+          begin_fuzzing()
+          return
     # Try with sample input
     try:
             with open(example_input_path, "rb") as input_file:
                     example_input = input_file.read()
-
-                    exit_code = try_send(binary_path, example_input)
-
+                    exit_code, cov = try_send(binary_path, example_input, progname)
                     if exit_code == None or exit_code != 0:
                             print(f"Error: Example input crashed binary {progname}??")
                             sys.exit(1)
@@ -160,7 +239,11 @@ def fuzz_binary(progname):
 
     # Fuzz
     try:
-        fuzzer = get_fuzzer(example_input)
+        # if there is existing input (mutation branch of fuzzing) use mutation branch as valid input to search for new paths
+        if e_input != b'':
+            fuzzer = get_fuzzer(e_input)
+        else:
+            fuzzer = get_fuzzer(example_input)
         # print(type(fuzzer))
         # print((fuzzer))
         if fuzzer is None:
@@ -171,47 +254,16 @@ def fuzz_binary(progname):
             # print(f"Error: {e}")
             pass
     else:
-            for input_data in fuzzer.generate_inputs():
-                    if isinstance(input_data, bytes):
-                        input_bytes = input_data
-                    else:
-                        input_bytes = input_data.encode()
-                    # print(f"Testing {input_bytes} for {progname}")
-                    exit_code = try_send(binary_path, input_bytes)
-                    crash_type, signal_num, _ = find_type_of_crash(exit_code)
+            begin_fuzzing()
 
-                    bad_output_path = os.path.join(OUTPUT_DIR, f"bad_{progname}.txt")
-                    if exit_code == None:
-                            if not check_crash_exist_already(progname, crash_type, signal_num):
-                                    continue
-
-                            infinite_loop = check_if_is_infinite_loop(progname, input_bytes)
-                            loop_msg = "infinite loop detected" if infinite_loop else crash_type
-                            print(f"{progname} is hanging (detected as: {loop_msg})")
-
-                            with open(bad_output_path, "wb") as output_file:
-                                    output_file.write(input_bytes)
-                            return
-                    elif exit_code < 0:
-                            if crash_type == "Abort":
-                                    continue
-
-                            if not check_crash_exist_already(progname, crash_type, signal_num):
-                                    continue
-
-                            signal_info = f" (signal {signal_num})" if signal_num else ""
-                            print(f"{progname} crashed with {crash_type}{signal_info}. Writing to {bad_output_path}")
-                            
-                            with open(bad_output_path, "wb") as output_file:
-                                    output_file.write(input_bytes)
-                            return
-            print(f"No crash found for {progname}")
 
 
 def main():
     binaries = [f for f in os.listdir(BINARIES_DIR) if os.path.isfile(os.path.join(BINARIES_DIR, f))]
+    print(binaries)
     for binary in binaries:
-        fuzz_binary(binary)
+        binary_dic[binary] = []
+        fuzz_binary(binary, b'', null)
 
 
 if __name__ == "__main__":
